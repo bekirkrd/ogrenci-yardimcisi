@@ -1,0 +1,55 @@
+name: student-helper-files
+services:
+  storage:
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+    command:
+      - server
+      - -dir=/data
+      - -ip=127.0.0.1
+      - -ip.bind=0.0.0.0
+      - -volume.max=12
+      - -s3
+      - -s3.iam=false
+      - -s3.config=/run/secrets/storage
+      - -s3.allowedOrigins=http://localhost:3000
+    secrets: [storage]
+    ports: ["127.0.0.1:9000:8333"]
+    volumes: ["objects:/data"]
+    restart: unless-stopped
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -S -O /dev/null http://127.0.0.1:8333/ 2>&1 | grep -q '403 Forbidden'"]
+      interval: 30s
+      timeout: 5s
+      retries: 4
+      start_period: 60s
+  scanner:
+    image: local/student-clamav:1.4.7-p13
+    pull_policy: never
+    build:
+      context: ./infra/images
+      args:
+        BASE: clamav/clamav:1.4.7@sha256:e52e6f2993b54546561fc1f574e5ceba98c05f1b09fc74471f54297cabb3f89b
+        SERVICE_USER: clamav
+    ports: ["127.0.0.1:3310:3310"]
+    volumes: ["signatures:/var/lib/clamav"]
+    mem_limit: 3g
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          live=$$(echo VERSION | nc -w 3 127.0.0.1 3310) &&
+          test -n "$$live" && test "$$live" = "$$(freshclam --version)"
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 180s
+secrets:
+  storage:
+    file: ${SUBMISSION_S3_CONFIG:?Set a private absolute path outside the repository}
+volumes:
+  objects:
+    external: true
+    name: student-helper-files_objects459_e153f2dc
+  signatures:

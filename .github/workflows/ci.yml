@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_API_URL: https://api.example.invalid
+      DATABASE_URL: postgresql://student:ci-placeholder@127.0.0.1:15432/student_helper?schema=public
+      REDIS_URL: redis://127.0.0.1:16379
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: student
+          POSTGRES_PASSWORD: ci-placeholder
+          POSTGRES_DB: student_helper
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd "pg_isready -U student -d student_helper"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 16379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      mailpit:
+        image: axllent/mailpit:v1.35.1
+        ports:
+          - 11025:1025
+          - 18025:8025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node --test infra/ops/ops.test.cjs
+      - run: bash -n infra/ops/backup.sh && bash -n infra/ops/restore-drill.sh
+      - name: Validate workflow and alert rules
+        run: |
+          docker run --rm --network none -v "$PWD/.github/workflows:/work:ro" -w /work rhysd/actionlint@sha256:a0383f60d92601e2694e24b24d37df7b6a40bed7cedbc447611c50009bf02d94 ci.yml
+          docker run --rm --network none -v "$PWD/infra/ops:/rules:ro" -w /rules --entrypoint /bin/promtool prom/prometheus@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996 test rules alert-test.yml
+      - run: pnpm --filter api exec prisma generate
+      - name: Prepare ephemeral CI database
+        run: pnpm --filter api exec prisma migrate deploy
+      - run: node infra/security-check.cjs
+      - run: pnpm audit --audit-level high
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Security and service regressions
+        run: pnpm --filter api test:integration
+        env:
+          RUN_SERVICE_INTEGRATION_TESTS: "1"
+          SMTP_HOST: 127.0.0.1
+          SMTP_PORT: "11025"
+          SMTP_FROM: fixture@example.invalid
+          SMTP_SECURE: "false"
+          MAIL_TEST: http://127.0.0.1:18025
+          ADMIN_TEST_FIXTURE: isolated
+          NOTIFICATION_TEST_FIXTURE: isolated
+          SUPPORT_TEST_FIXTURE: isolated
+          FEEDBACK_TEST_FIXTURE: isolated
+          ICU_FIXTURE: isolated
+      - run: pnpm build
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  containers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check images and source before release
+        run: |
+          set -eu
+          scanner=aquasec/trivy:0.69.3
+          docker run --rm -v "$PWD:/repo:ro" "$scanner" fs --scanners secret,misconfig --severity HIGH,CRITICAL --exit-code 1 /repo
+          failed=0
+          POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          export POSTGRES_PASSWORD
+          export SUBMISSION_S3_CONFIG=/dev/null
+          docker compose -f docker-compose.yml -f docker-compose.files.yml build --no-cache
+          images=$(docker compose -f docker-compose.yml -f docker-compose.files.yml config --images)
+          test -n "$images"
+          for image in $images; do
+            if [[ "$image" != local/* ]]; then docker pull "$image"; fi
+            docker save -o "$RUNNER_TEMP/scan.tar" "$image"
+            docker run --rm -v "$RUNNER_TEMP/scan.tar:/scan.tar:ro" "$scanner" image --scanners vuln --input /scan.tar --severity HIGH,CRITICAL --exit-code 1 || failed=1
+          done
+          exit "$failed"

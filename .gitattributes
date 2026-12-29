@@ -1,0 +1,5 @@
+infra/ops/*.sh text eol=lf
+infra/ops/*.service text eol=lf
+infra/ops/*.timer text eol=lf
+apps/api/perf/weights-v2.json text eol=lf
+apps/api/perf/login-baselines/**/*.png binary

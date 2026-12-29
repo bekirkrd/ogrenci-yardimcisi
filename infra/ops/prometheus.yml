@@ -1,0 +1,18 @@
+# One local agent per environment. Replace the environment label in production.
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+rule_files: [alerts.yml]
+scrape_configs:
+  - job_name: oy-api
+    static_configs:
+      - targets: ['127.0.0.1:9464']
+        labels: { environment: staging }
+  - job_name: oy-backup
+    static_configs:
+      - targets: ['127.0.0.1:9100']
+        labels: { environment: staging }
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['127.0.0.1:9093']

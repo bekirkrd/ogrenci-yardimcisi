@@ -1,0 +1,17 @@
+[Unit]
+Description=Encrypted logical backup
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=oy-backup
+EnvironmentFile=/run/oy/backup.env
+ExecStart=/usr/bin/bash /srv/oy/current/infra/ops/backup.sh
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/oy-backups /var/lib/oy-textfile
+PrivateTmp=yes
+ProtectHome=yes
+LimitCORE=0
+TimeoutStartSec=2h

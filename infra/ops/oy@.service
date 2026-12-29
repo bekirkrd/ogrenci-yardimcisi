@@ -1,0 +1,26 @@
+[Unit]
+Description=Student helper %i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=oy-%i
+WorkingDirectory=/srv/oy/current
+EnvironmentFile=/run/oy/%i.env
+ExecStartPre=/usr/bin/node infra/ops/preflight.cjs %i
+ExecStart=/usr/bin/node infra/ops/start.cjs %i
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=45
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+UMask=0077
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

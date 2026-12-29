@@ -1,0 +1,21 @@
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'oy_up{component="ready"}'
+        values: '1 0 0 0 1'
+      - series: 'oy_wait_seconds{queue="assignment-reminders"}'
+        values: '0 301 302 303 0'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ServiceUnavailable
+        exp_alerts:
+          - exp_labels: { component: ready, severity: critical }
+      - eval_time: 3m
+        alertname: QueueBehind
+        exp_alerts:
+          - exp_labels: { queue: assignment-reminders, severity: warning }
+      - eval_time: 4m
+        alertname: QueueBehind
+        exp_alerts: []

@@ -1,0 +1,491 @@
+generator client {
+  provider = "prisma-client-js"
+  previewFeatures = ["views"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  STUDENT
+  REPRESENTATIVE
+  ADMIN
+}
+
+enum UserStatus {
+  PENDING_EMAIL
+  ACTIVE
+  SUSPENDED
+}
+
+enum AuthTokenPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+  EMAIL_CHANGE
+}
+
+enum EmailOutboxStatus {
+  PENDING
+  PROCESSING
+  DELIVERED
+  FAILED
+}
+
+enum CourseEnrollmentStatus {
+  ACTIVE
+  DROPPED
+}
+
+enum AnnouncementAudience {
+  ALL_STUDENTS
+  ENROLLED_STUDENTS
+  REPRESENTATIVES
+}
+
+enum AnnouncementStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum AssignmentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum SubmissionVersionStatus {
+  UPLOADING
+  SCANNING
+  READY
+  REJECTED
+}
+
+enum SubmissionFileStatus {
+  PENDING_UPLOAD
+  AVAILABLE
+  REJECTED
+}
+
+model User {
+  compatSearch UserSearchText?
+  id                        String                  @id @default(uuid())
+  email                     String                  @unique
+  pendingEmail              String?                 @unique
+  displayName               String?                 @db.VarChar(80)
+  passwordHash              String?
+  role                      UserRole                @default(STUDENT)
+  status                    UserStatus              @default(PENDING_EMAIL)
+  emailVerifiedAt           DateTime?
+  mfaSecretEncrypted        String?
+  mfaPendingSecretEncrypted String?
+  mfaEnabled                Boolean                 @default(false)
+  mfaLastCounter            BigInt?
+  createdAt                 DateTime                @default(now())
+  updatedAt                 DateTime                @updatedAt
+  sessions                  AuthSession[]
+  authTokens                AuthToken[]
+  auditLogs                 AuditLog[]              @relation("AuditActor")
+  emailOutbox               EmailOutbox[]
+  notificationPreference    NotificationPreference?
+  notifications             Notification[]
+  supportRequests           SupportTicket[] @relation("Requester")
+  assignedTickets           SupportTicket[] @relation("Agent")
+  supportMessages           Message[]
+  feedbackEntries           Feedback[]
+  feedbackNotes             FeedbackNote[]
+  studentTodos              StudentTodo[]
+  courseEnrollments         CourseEnrollment[]
+  announcementReads         AnnouncementRead[]
+  authoredAnnouncements     Announcement[]          @relation("AnnouncementAuthor")
+  assignmentSubmissions     AssignmentSubmission[]
+}
+
+enum TicketState {
+  OPEN
+  CLOSED
+}
+
+enum TicketCategory {
+  ACADEMIC
+  TECHNICAL
+  ACCOUNT
+  OTHER
+}
+
+enum TicketPriority {
+  LOW
+  NORMAL
+  HIGH
+}
+
+model SupportTicket {
+  id String @id @default(uuid())
+  studentId String
+  agentId String?
+  subject String @db.VarChar(120)
+  category TicketCategory
+  priority TicketPriority @default(NORMAL)
+  status TicketState @default(OPEN)
+  rating Int?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  student User @relation("Requester",fields:[studentId],references:[id],onDelete:Restrict)
+  agent User? @relation("Agent",fields:[agentId],references:[id],onDelete:Restrict)
+  messages Message[]
+
+  @@index([studentId,updatedAt,id])
+  @@index([agentId,updatedAt,id])
+  @@index([updatedAt,id])
+}
+
+model Message {
+  id String @id @default(uuid())
+  ticketId String
+  senderId String
+  clientId String
+  text String @db.VarChar(2000)
+  createdAt DateTime @default(now())
+  readAt DateTime?
+  ticket SupportTicket @relation(fields:[ticketId],references:[id],onDelete:Restrict)
+  sender User @relation(fields:[senderId],references:[id],onDelete:Restrict)
+  @@unique([senderId,clientId])
+  @@index([ticketId,createdAt,id])
+}
+
+enum FeedbackKind {
+  COMPLAINT
+  WISH
+  SUGGESTION
+}
+
+enum FeedbackCategory {
+  EDUCATION
+  PLATFORM
+  SUPPORT
+  OTHER
+}
+
+enum FeedbackStatus {
+  NEW
+  REVIEWING
+  RESOLVED
+  REJECTED
+}
+
+model Feedback {
+  id String @id @default(uuid())
+  ownerId String
+  publicName String? @db.VarChar(80)
+  kind FeedbackKind
+  category FeedbackCategory
+  status FeedbackStatus @default(NEW)
+  text String @db.VarChar(3000)
+  rating Int?
+  ratingComment String? @db.VarChar(500)
+  ratedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner User @relation(fields:[ownerId],references:[id],onDelete:Restrict)
+  notes FeedbackNote[]
+  @@index([ownerId,createdAt,id])
+  @@index([status,createdAt,id])
+  @@index([createdAt,id])
+}
+
+model FeedbackNote {
+  id String @id @default(uuid())
+  feedbackId String
+  authorId String
+  text String @db.VarChar(1500)
+  createdAt DateTime @default(now())
+  feedback Feedback @relation(fields:[feedbackId],references:[id],onDelete:Restrict)
+  author User @relation(fields:[authorId],references:[id],onDelete:Restrict)
+  @@index([feedbackId,createdAt,id])
+}
+
+model AuthSession {
+  adminVerifiedAt   DateTime?
+  id                String    @id @default(uuid())
+  tokenHash         String    @unique
+  csrfTokenHash     String
+  userId            String
+  expiresAt         DateTime
+  absoluteExpiresAt DateTime
+  mfaVerifiedAt     DateTime?
+  revokedAt         DateTime?
+  createdAt         DateTime  @default(now())
+  lastUsedAt        DateTime  @default(now())
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model AuthToken {
+  id         String           @id @default(uuid())
+  tokenHash  String           @unique
+  purpose    AuthTokenPurpose
+  userId     String
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime         @default(now())
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose, expiresAt])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  actorId   String?
+  action    String
+  createdAt DateTime @default(now())
+  actor     User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt, id])
+  @@index([actorId, createdAt])
+}
+
+model EmailOutbox {
+  id                  String            @id @default(uuid())
+  userId              String
+  payloadEncrypted    String
+  status              EmailOutboxStatus @default(PENDING)
+  attempts            Int               @default(0)
+  availableAt         DateTime          @default(now())
+  processingStartedAt DateTime?
+  deliveredAt         DateTime?
+  lastErrorCode       String?
+  createdAt           DateTime          @default(now())
+  user                User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, availableAt, createdAt])
+}
+
+model NotificationPreference {
+  inAppReminders           Boolean  @default(true)
+  reminderMinutes          Int[]    @default([10080, 4320, 1440, 60])
+  userId                   String   @id
+  emailAnnouncements       Boolean  @default(false)
+  emailAssignmentReminders Boolean  @default(false)
+  emailSupportUpdates      Boolean  @default(false)
+  updatedAt                DateTime @updatedAt
+  user                     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum NotificationDelivery {
+  NONE
+  PENDING
+  SENDING
+  SENT
+  FAILED
+  CANCELLED
+}
+
+model Notification {
+  id            String @id @default(uuid())
+  userId        String
+  assignmentId  String
+  dueAt         DateTime
+  minutes       Int
+  inApp         Boolean
+  readAt        DateTime?
+  createdAt     DateTime @default(now())
+  delivery      NotificationDelivery
+  claimedAt     DateTime?
+  sentAt        DateTime?
+  user          User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignment    Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, assignmentId, dueAt, minutes])
+  @@index([userId, inApp, createdAt, id])
+  @@index([delivery, createdAt, id])
+  @@index([assignmentId, dueAt])
+}
+
+model StudentTodo {
+  id          String    @id @default(uuid())
+  userId      String
+  title       String    @db.VarChar(120)
+  dueAt       DateTime?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, completedAt, dueAt])
+  @@index([userId, createdAt, id])
+}
+
+model Course {
+  compatSearch CourseSearchText?
+  id            String             @id @default(uuid())
+  code          String             @unique @db.VarChar(20)
+  title         String             @db.VarChar(120)
+  description   String?            @db.VarChar(1000)
+  active        Boolean            @default(true)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  enrollments   CourseEnrollment[]
+  announcements Announcement[]
+  assignments   Assignment[]
+
+  @@index([active, title, id])
+  @@index([active, createdAt, id])
+}
+
+model CourseEnrollment {
+  id         String                 @id @default(uuid())
+  userId     String
+  courseId   String
+  status     CourseEnrollmentStatus @default(ACTIVE)
+  enrolledAt DateTime               @default(now())
+  droppedAt  DateTime?
+  createdAt  DateTime               @default(now())
+  updatedAt  DateTime               @updatedAt
+  user       User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course     Course                 @relation(fields: [courseId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, courseId])
+  @@index([userId, status, createdAt, courseId])
+  @@index([courseId, status, userId])
+}
+
+model Assignment {
+  compatSearch AssignmentSearchText?
+  id          String                 @id @default(uuid())
+  courseId    String
+  title       String                 @db.VarChar(160)
+  description String?                @db.VarChar(10000)
+  status      AssignmentStatus       @default(DRAFT)
+  publishedAt DateTime?
+  dueAt       DateTime?
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+  course      Course                 @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  submissions AssignmentSubmission[]
+  notifications Notification[]
+
+  @@index([status, dueAt])
+  @@index([courseId, status, dueAt, id])
+  @@index([status, publishedAt, id])
+}
+
+model AssignmentSubmission {
+  id           String                        @id @default(uuid())
+  assignmentId String
+  studentId    String
+  content      String                        @db.VarChar(10000)
+  submittedAt  DateTime                      @default(now())
+  grade        Decimal?                      @db.Decimal(5, 2)
+  feedback     String?                       @db.VarChar(5000)
+  gradedAt     DateTime?
+  createdAt    DateTime                      @default(now())
+  updatedAt    DateTime                      @updatedAt
+  version      Int                           @default(1)
+  assignment   Assignment                    @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
+  student      User                          @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  versions     AssignmentSubmissionVersion[]
+
+  @@unique([assignmentId, studentId])
+  @@index([studentId, submittedAt, id])
+  @@index([assignmentId, gradedAt, submittedAt, id])
+}
+
+model AssignmentSubmissionVersion {
+  id           String                     @id @default(uuid())
+  submissionId String
+  version      Int
+  description  String?                    @db.VarChar(10000)
+  status       SubmissionVersionStatus    @default(UPLOADING)
+  submittedAt  DateTime                   @default(now())
+  createdAt    DateTime                   @default(now())
+  submission   AssignmentSubmission       @relation(fields: [submissionId], references: [id], onDelete: Restrict)
+  files        AssignmentSubmissionFile[]
+
+  @@unique([submissionId, version])
+  @@index([submissionId, submittedAt, version])
+}
+
+model AssignmentSubmissionFile {
+  id           String                      @id @default(uuid())
+  versionId    String
+  storageKey   String                      @unique
+  originalName String                      @db.VarChar(180)
+  contentType  String                      @db.VarChar(100)
+  sizeBytes    Int
+  status       SubmissionFileStatus        @default(PENDING_UPLOAD)
+  sha256       String?                     @db.VarChar(64)
+  scannedAt    DateTime?
+  createdAt    DateTime                    @default(now())
+  version      AssignmentSubmissionVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+
+  @@index([versionId, status])
+}
+
+model Announcement {
+  compatSearch AnnouncementSearchText?
+  id          String               @id @default(uuid())
+  title       String               @db.VarChar(160)
+  content     String               @db.VarChar(10000)
+  audience    AnnouncementAudience
+  courseId    String?
+  status      AnnouncementStatus   @default(DRAFT)
+  publishedAt DateTime?
+  authorId    String?
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+  course      Course?              @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  author      User?                @relation("AnnouncementAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  reads       AnnouncementRead[]
+
+  @@index([status, publishedAt, id])
+  @@index([courseId, status, publishedAt, id])
+  @@index([audience, status, publishedAt, id])
+}
+
+// Optional read-only views installed only in the isolated ICU evaluation DB.
+view UserSearchText {
+  id String @unique
+  displayName String?
+  user User @relation(fields: [id], references: [id])
+}
+
+view CourseSearchText {
+  id String @unique
+  title String
+  code String
+  description String?
+  course Course @relation(fields: [id], references: [id])
+}
+
+view AssignmentSearchText {
+  id String @unique
+  title String
+  description String?
+  assignment Assignment @relation(fields: [id], references: [id])
+}
+
+view AnnouncementSearchText {
+  id String @unique
+  title String
+  content String
+  announcement Announcement @relation(fields: [id], references: [id])
+}
+
+model AnnouncementRead {
+  userId         String
+  announcementId String
+  readAt         DateTime?
+  archivedAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  announcement   Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+
+  @@id([userId, announcementId])
+  @@index([userId, archivedAt, readAt, announcementId])
+  @@index([announcementId, userId])
+}
